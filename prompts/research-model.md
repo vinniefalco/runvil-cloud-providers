@@ -73,7 +73,7 @@ local ALLOWED_CONTROL_KEYS = {
   default_thinking = true, thinking_on = true, budget_range = true,
   budget_below_max_tokens = true, effort_with_budget = true,
   effort_when_off = true, temperature = true, max_temperature = true,
-  tools = true,
+  tools = true, tools_with_image_input = true,
 }
 local ALLOWED_THINKING_KEYS = { supported = true, enabled = true, adaptive = true }
 local ALLOWED_INPUT_KEYS = { text = true, image = true, audio = true, video = true, pdf = true }
@@ -113,6 +113,9 @@ local function validate_controls(controls, prefix)
     end
     if (k == "temperature" or k == "tools") and not VALID_CONTROL_SUPPORT[v] then
       return prefix .. "." .. k .. " must be unknown, supported, without_thinking, or unsupported"
+    end
+    if k == "tools_with_image_input" and type(v) ~= "boolean" then
+      return prefix .. ".tools_with_image_input must be a boolean"
     end
     if k == "thinking_on" then
       if type(v) == "string" then
@@ -328,8 +331,9 @@ Follow these rules strictly:
    - Capabilities: `batch`, `citations`, `code_execution`, `structured_outputs`, `tool_calling`, `parallel_tool_calls`, `default_temperature`, `max_temperature`
    - Reasoning: `thinking` (`{ supported?, enabled?, adaptive? }`), `thinking_mode` (`never` | `always` | `switchable`), `effort_levels` (ascending active levels only, excluding `off`/`none`), `default_effort`
    - Controls: `controls` (`context_kind`: `shared` | `independent`, `max_input`, `default_max_tokens`, `default_thinking`, `thinking_on`: `enabled` | `default_effort` | `{ "budget": N }`, `budget_range`: `[min, max]`, `budget_below_max_tokens`, `effort_with_budget`, `effort_when_off`, `temperature` / `tools`: `unknown` | `supported` | `without_thinking` | `unsupported`, `max_temperature`)
-   - Dialect differences: `dialects` (e.g. `{ "openai-responses": { "controls": { "tools": "supported" } } }`)
-   - Commercial/lifecycle: `pricing` (`currency`, `prompt_per_mtok`, `completion_per_mtok`, optional `cache_read_per_mtok`, `cache_write_per_mtok`), `deprecation` (`status`, `date`, `replacement` - note any automatic server-side rerouting in `provenance.note`)
+   - Tool use with images: set `controls.tools_with_image_input` to `true` or `false` only when a source confirms or rules out both in the same request. Omit it when unknown, even if `tool_calling` and `input.image` are both `true`.
+   - Dialect differences: `dialects` (e.g. `{ "openai-responses": { "controls": { "tools_with_image_input": false } } }` for a restriction specific to that API)
+   - Commercial/lifecycle: `pricing` (`currency`, `prompt_per_mtok`, `completion_per_mtok`, optional `cache_read_per_mtok`, `cache_write_per_mtok`), `deprecation` (`status`, `date`, `replacement`). Use `rerouted` for confirmed automatic redirects and `retired` for confirmed retirement. Put the effective date in `deprecation.date`, the successor ID in `deprecation.replacement` when known and the reason in `provenance.note`. A planned retirement or suggested replacement alone proves neither status.
 6. When finished, call `submit_override` with your `override` object and `pr_summary` Markdown.
 
 ```lua

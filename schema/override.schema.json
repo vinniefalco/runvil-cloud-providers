@@ -299,6 +299,13 @@
             }
           ],
           "description": "Restrictions on offering tools or continuing a tool exchange."
+        },
+        "tools_with_image_input": {
+          "description": "Overrides support for tools and image input in the same request.\nMissing or null preserves the existing value.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "type": "object"

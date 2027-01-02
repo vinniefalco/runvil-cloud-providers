@@ -511,6 +511,10 @@ pub struct ModelControls {
     pub max_temperature: Option<f64>,
     /// Restrictions on offering tools or continuing a tool exchange.
     pub tools: ModelControlSupport,
+    /// Records whether tools and image input can share a request.
+    /// Missing or null means unknown, even when both work separately.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools_with_image_input: Option<bool>,
 }
 
 /// Partial runtime-control delta mirroring [`ModelControls`]; only explicitly
@@ -554,6 +558,10 @@ pub struct ModelControlsOverride {
     /// Restrictions on offering tools or continuing a tool exchange.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<ModelControlSupport>,
+    /// Overrides support for tools and image input in the same request.
+    /// Missing or null preserves the existing value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools_with_image_input: Option<bool>,
 }
 
 impl ModelControlsOverride {
@@ -572,9 +580,26 @@ impl ModelControlsOverride {
             && self.temperature.is_none()
             && self.max_temperature.is_none()
             && self.tools.is_none()
+            && self.tools_with_image_input.is_none()
     }
 
     /// Patches `target` with every field set on `self`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use runvil_cloud_providers::{ModelControls, ModelControlsOverride};
+    ///
+    /// let mut effective = ModelControls {
+    ///     tools_with_image_input: Some(true),
+    ///     ..ModelControls::default()
+    /// };
+    /// let override_controls: ModelControlsOverride =
+    ///     serde_json::from_str(r#"{"tools_with_image_input":false}"#)?;
+    /// override_controls.apply_to(&mut effective);
+    /// assert_eq!(effective.tools_with_image_input, Some(false));
+    /// # Ok::<(), serde_json::Error>(())
+    /// ```
     pub fn apply_to(&self, target: &mut ModelControls) {
         if let Some(v) = self.context_kind {
             target.context_kind = v;
@@ -612,6 +637,29 @@ impl ModelControlsOverride {
         if let Some(v) = self.tools {
             target.tools = v;
         }
+        if let Some(v) = self.tools_with_image_input {
+            target.tools_with_image_input = Some(v);
+        }
+    }
+
+    // Keep the delta sparse: applying to default controls would introduce
+    // values that mask the model's own settings.
+    fn merge_from(&mut self, patch: &Self) {
+        self.context_kind = patch.context_kind.or(self.context_kind);
+        self.max_input = patch.max_input.or(self.max_input);
+        self.default_max_tokens = patch.default_max_tokens.or(self.default_max_tokens);
+        self.default_thinking = patch.default_thinking.or(self.default_thinking);
+        self.thinking_on = patch.thinking_on.or(self.thinking_on);
+        self.budget_range = patch.budget_range.or(self.budget_range);
+        self.budget_below_max_tokens = patch
+            .budget_below_max_tokens
+            .or(self.budget_below_max_tokens);
+        self.effort_with_budget = patch.effort_with_budget.or(self.effort_with_budget);
+        self.effort_when_off = patch.effort_when_off.or(self.effort_when_off);
+        self.temperature = patch.temperature.or(self.temperature);
+        self.max_temperature = patch.max_temperature.or(self.max_temperature);
+        self.tools = patch.tools.or(self.tools);
+        self.tools_with_image_input = patch.tools_with_image_input.or(self.tools_with_image_input);
     }
 }
 
@@ -653,5 +701,23 @@ impl DialectOverride {
                 .controls
                 .as_ref()
                 .is_none_or(ModelControlsOverride::is_empty)
+    }
+
+    /// Merges a partial override into the provider's settings for this API.
+    pub(crate) fn merge_from(&mut self, patch: &Self) {
+        self.context_window = patch.context_window.or(self.context_window);
+        self.max_output = patch.max_output.or(self.max_output);
+        self.thinking_mode = patch.thinking_mode.or(self.thinking_mode);
+        if patch.effort_levels.is_some() {
+            self.effort_levels.clone_from(&patch.effort_levels);
+        }
+        if patch.default_effort.is_some() {
+            self.default_effort.clone_from(&patch.default_effort);
+        }
+        if let Some(controls) = &patch.controls
+            && !controls.is_empty()
+        {
+            self.controls.get_or_insert_default().merge_from(controls);
+        }
     }
 }

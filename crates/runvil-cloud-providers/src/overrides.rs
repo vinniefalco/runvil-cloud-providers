@@ -293,7 +293,13 @@ impl ModelOverride {
         }
         if let Some(dialects) = &self.dialects {
             for (dialect, delta) in dialects {
-                entry.dialects.insert(dialect.clone(), delta.clone());
+                if !delta.is_empty() {
+                    entry
+                        .dialects
+                        .entry(dialect.clone())
+                        .or_default()
+                        .merge_from(delta);
+                }
             }
         }
         if let Some(v) = &self.pricing {
@@ -384,6 +390,8 @@ pub fn apply_map(overrides: &ProviderOverrides, models: &mut [ModelEntry]) {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use crate::sheet_types::{
         ContextWindowLayout, ModelControlSupport, ModelEntry, ThinkingSupport,
     };
@@ -443,6 +451,107 @@ mod tests {
         assert_eq!(controls.budget_range, Some([128, 32_768]));
         assert_eq!(controls.temperature, ModelControlSupport::Supported);
         assert_eq!(controls.tools, ModelControlSupport::Supported);
+    }
+
+    #[test]
+    fn tools_with_image_input_preserves_unknown_and_explicit_false() -> serde_json::Result<()> {
+        let mut controls = ModelControls::default();
+        for value in [json!({}), json!({"tools_with_image_input": null})] {
+            let unknown: ModelControls = serde_json::from_value(value.clone())?;
+            assert_eq!(unknown.tools_with_image_input, None);
+            let patch: ModelControlsOverride = serde_json::from_value(value)?;
+            assert!(patch.is_empty());
+            assert_eq!(serde_json::to_value(&patch)?, json!({}));
+            patch.apply_to(&mut controls);
+            assert_eq!(controls.tools_with_image_input, None);
+        }
+        assert!(
+            serde_json::from_str::<ModelControlsOverride>(r#"{"tools_with_image_input":"false"}"#)
+                .is_err()
+        );
+        for supported in [true, false] {
+            let patch: ModelControlsOverride = serde_json::from_value(json!({
+                "tools_with_image_input": supported
+            }))?;
+            assert!(!patch.is_empty());
+            patch.apply_to(&mut controls);
+            ModelControlsOverride::default().apply_to(&mut controls);
+            assert_eq!(controls.tools_with_image_input, Some(supported));
+            assert_eq!(
+                serde_json::to_value(&controls)?["tools_with_image_input"],
+                supported
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn dialect_can_rule_out_tools_with_images_without_erasing_other_settings()
+    -> serde_json::Result<()> {
+        let mut entry = sparse_entry("fixture-reviewer");
+        let base: ModelOverride = serde_json::from_value(json!({
+            "provenance": {"source": "manual", "reviewed_at": "2027-01-01"},
+            "controls": {"tools_with_image_input": true},
+            "dialects": {"openai-responses": {
+                "max_output": 4096,
+                "controls": {"tools": "supported", "tools_with_image_input": true}
+            }}
+        }))?;
+        base.apply_to(&mut entry);
+        let patch: ModelOverride = serde_json::from_value(json!({
+            "provenance": {"source": "manual", "reviewed_at": "2027-01-01"},
+            "dialects": {"openai-responses": {"controls": {"tools_with_image_input": false}}}
+        }))?;
+        assert!(patch.has_metadata());
+        patch.apply_to(&mut entry);
+        let update: ModelOverride = serde_json::from_value(json!({
+            "provenance": {"source": "manual", "reviewed_at": "2027-01-01"},
+            "dialects": {"openai-responses": {"controls": {
+                "tools_with_image_input": null, "max_input": 8192
+            }}}
+        }))?;
+        update.apply_to(&mut entry);
+
+        let dialect = &entry.dialects["openai-responses"];
+        assert_eq!(
+            serde_json::to_value(dialect)?,
+            json!({
+                "max_output": 4096,
+                "controls": {"tools": "supported", "tools_with_image_input": false, "max_input": 8192}
+            })
+        );
+        let mut effective = entry.controls.expect("base controls");
+        assert_eq!(effective.tools_with_image_input, Some(true));
+        dialect
+            .controls
+            .as_ref()
+            .expect("API controls")
+            .apply_to(&mut effective);
+        assert_eq!(effective.tools_with_image_input, Some(false));
+        Ok(())
+    }
+
+    #[test]
+    fn gemini_overrides_identify_automatic_reroutes() -> serde_json::Result<()> {
+        let mut models = [
+            sparse_entry("gemini-2.5-pro"),
+            sparse_entry("gemini-2.5-flash"),
+            sparse_entry("gemini-2.5-flash-lite"),
+        ];
+        apply("gemini", &mut models);
+        for (entry, replacement) in models
+            .iter()
+            .zip(["gemini-3.8-flash", "gemini-3.5-flash-lite"])
+        {
+            assert_eq!(
+                serde_json::to_value(&entry.deprecation)?,
+                json!({
+                    "status": "rerouted", "date": "2026-12-01", "replacement": replacement
+                })
+            );
+        }
+        assert!(models[2].deprecation.is_none());
+        Ok(())
     }
 
     #[test]

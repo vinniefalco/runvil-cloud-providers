@@ -26,8 +26,12 @@ Every model entry (`ModelEntry` in `crates/runvil-cloud-providers/src/sheet_type
 - **Token limits:** `context_window`, `max_output`
 - **Input and output modalities:** `input` (`text`, `image`, `audio`, `video`, `pdf`) and `output` (`text`, `image`, `audio`, `video`, `embedding`, `file`) - every field `true`, `false`, or `null` when unknown - plus `voices`
 - **Capabilities and sampling:** `batch`, `citations`, `code_execution`, `structured_outputs`, `tool_calling`, `parallel_tool_calls`, `supported_parameters`, `default_temperature`, `max_temperature`
-- **Reasoning and runtime controls (aligned with `runvil-core`):** `thinking` (`supported`, `enabled`, `adaptive`), `thinking_mode` (`never`, `always`, `switchable`), `effort_levels`, `default_effort`, `controls` (`context_kind`, `max_input`, `default_max_tokens`, `default_thinking`, `thinking_on`, `budget_range`, `budget_below_max_tokens`, `effort_with_budget`, `effort_when_off`, `temperature`, `max_temperature`, `tools`), and `dialects` (per-dialect deltas such as `openai-responses` vs. Chat Completions)
+- **Reasoning and runtime controls (aligned with `runvil-core`):** `thinking` (`supported`, `enabled`, `adaptive`), `thinking_mode` (`never`, `always`, `switchable`), `effort_levels`, `default_effort`, `controls` (`context_kind`, `max_input`, `default_max_tokens`, `default_thinking`, `thinking_on`, `budget_range`, `budget_below_max_tokens`, `effort_with_budget`, `effort_when_off`, `temperature`, `max_temperature`, `tools`, `tools_with_image_input`), and `dialects` (per-dialect deltas such as `openai-responses` vs. Chat Completions)
 - **Commercial and lifecycle:** `pricing` (`currency`, `prompt_per_mtok`, `completion_per_mtok`, `cache_read_per_mtok`, `cache_write_per_mtok`), `deprecation` (`status`, `date`, `replacement`)
+
+Record `controls.tools_with_image_input` only when a source addresses tool use and image input in the same request. Set `true` for confirmed support or `false` for a documented restriction. Separate support for `tool_calling` and `input.image` leaves the combination unknown. A missing or `null` value means unknown on the model and preserves the existing setting in an override. For a restriction specific to one API, set `dialects.openai-responses.controls.tools_with_image_input` to `false`, for example.
+
+Use `deprecation.status` of `rerouted` when the provider automatically sends requests to a different model. Record the effective date and replacement ID when known. Only `rerouted` and `retired` indicate that the requested model is no longer served as requested. A planned retirement, a suggested replacement, `deprecated` or `legacy` alone does not establish that.
 
 ## Provider API coverage
 
@@ -80,6 +84,8 @@ Sparse provider endpoints omit permanent facts (context windows, effort levels, 
    `tests/override_schema.rs` verifies every `overrides/*.json` file against `schema/override.schema.json`, checks that every file matches a registered provider and is bundled into `src/overrides.rs`, and enforces provenance URLs on `researched` entries.
 
 ## How the sheet is built and published
+
+Publishing collects model listings and applies reviewed overrides. It never runs model inference or the research prompt.
 
 Once a week (Monday 12:00 UTC), whenever a reviewed PR changes `overrides/**` on `master`, or on manual workflow dispatch, `.github/workflows/models.yml` builds `shared-cloud-providers` and runs it with the repository's GitHub secrets. The binary fetches every provider, applies checked-in overrides from `overrides/*.json`, validates the output against `schema/sheet.schema.json`, scans the rendered JSON to prove no `*_API_KEY` value leaked, compares `.providers | with_entries(.value |= .models)` against the previous rolling release, and overwrites the rolling `models` release asset in place when models changed.
 
